@@ -62,5 +62,6 @@ service-account*.json
 /scripts/roster_import.json
 /scripts/roster_import_v2.json
 /scripts/fy_history_2425.json
+/scripts/wasitah_pusaka.json
 /scripts/parsed_perancangan.json
 /scripts/matched_perancangan.json

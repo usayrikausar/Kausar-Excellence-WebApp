@@ -267,23 +267,27 @@ function applySaleToTotals(totals: SalesTotals, sale: SaleDoc): void {
 
 /** Tag on sales written by the monthly Konvensyen sheet import (scripts/import-perancangan-monthly-production.mjs). */
 const SHEET_IMPORT_SOURCE = "konvensyen-monthly-import";
+/** Tag on Wasitah and Kes Pusaka from the group's Wasitah / Pusaka sheet (scripts/import-wasitah-pusaka-production.mjs). */
+const WP_IMPORT_SOURCE = "wasitah-pusaka-import";
+const IMPORT_SOURCES = new Set([SHEET_IMPORT_SOURCE, WP_IMPORT_SOURCE]);
 
 /**
- * "The sheet replaces the app" (agreed 2026-11-16): Perancangan a daie records
- * in the app counts straight away, but once the official sheet import covers
- * that daie for that month, the sheet figure is used instead — so a case in
- * both is counted once. Pengurusan and Kes Pusaka aren't in the sheet, so app
- * entries for those always count. Drops the superseded app entries.
+ * "The sheet replaces the app" (agreed 2026-11-16 for Perancangan, 2026-11-26
+ * for Wasitah and Kes Pusaka): what a daie records in the app counts straight
+ * away, but once an official sheet import covers that daie, month and
+ * category, the sheet figure is used instead — so a case in both is counted
+ * once. Drops the superseded app entries.
  */
 function withoutSupersededSales(docs: QueryDocumentSnapshot<DocumentData>[]): QueryDocumentSnapshot<DocumentData>[] {
   const monthOf = (doc: QueryDocumentSnapshot<DocumentData>) =>
     (doc.get("sourceMonth") as string | undefined) ?? (doc.get("date") as { toDate: () => Date }).toDate().toISOString().slice(0, 7);
+  const keyOf = (d: QueryDocumentSnapshot<DocumentData>) => `${d.get("uid")}|${monthOf(d)}|${d.get("category")}`;
   const covered = new Set(
-    docs.filter((d) => d.get("source") === SHEET_IMPORT_SOURCE).map((d) => `${d.get("uid")}|${monthOf(d)}`),
+    docs
+      .filter((d) => (d.get("source") === SHEET_IMPORT_SOURCE && d.get("category") === "perancangan") || d.get("source") === WP_IMPORT_SOURCE)
+      .map(keyOf),
   );
-  return docs.filter(
-    (d) => d.get("category") !== "perancangan" || d.get("source") === SHEET_IMPORT_SOURCE || !covered.has(`${d.get("uid")}|${monthOf(d)}`),
-  );
+  return docs.filter((d) => IMPORT_SOURCES.has(d.get("source")) || !covered.has(keyOf(d)));
 }
 
 /**
@@ -353,7 +357,7 @@ export async function getOwnCasesForUid(uid: string): Promise<CaseOption[]> {
   const since = new Date();
   since.setMonth(since.getMonth() - 24);
   return snap.docs
-    .filter((d) => d.get("source") !== SHEET_IMPORT_SOURCE)
+    .filter((d) => !IMPORT_SOURCES.has(d.get("source")))
     .map((d) => ({ d, date: (d.get("date") as { toDate: () => Date }).toDate() }))
     .filter(({ date }) => date >= since)
     .sort((a, b) => b.date.getTime() - a.date.getTime())
@@ -397,7 +401,7 @@ export async function getRecentEntriesForUid(uid: string, limit = 10): Promise<R
   const iso = (d: QueryDocumentSnapshot<DocumentData>) => (d.get("date") as { toDate: () => Date }).toDate().toISOString();
   const rows: Array<RecentEntry & { at: number }> = [];
   for (const d of salesSnap.docs) {
-    if (d.get("source") === SHEET_IMPORT_SOURCE) continue;
+    if (IMPORT_SOURCES.has(d.get("source"))) continue;
     const cat = d.get("category") as string;
     const products = (d.get("products") as string[] | undefined) ?? [];
     const sub = products.length ? products.join(", ") : (SUB_LABELS[d.get("subCategory") as string] ?? null);
