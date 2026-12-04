@@ -52,8 +52,13 @@ console.log("Deleted.");
 const [usersSnap, rosterSnap] = await Promise.all([db.collection("users").get(), db.collection("roster").get()]);
 const uidByDaieId = new Map();
 usersSnap.forEach((doc) => {
-  const daieId = doc.data().daieId;
-  if (daieId) uidByDaieId.set(String(daieId), doc.id);
+  const { daieId, mergedInto } = doc.data();
+  if (daieId && !mergedInto) uidByDaieId.set(String(daieId), doc.id);
+});
+// A Kod merged into another profile (scripts/merge-profiles-production.mjs)
+// goes to the profile that now carries it in formerDaieIds.
+usersSnap.forEach((doc) => {
+  for (const k of doc.data().formerDaieIds ?? []) uidByDaieId.set(String(k), doc.id);
 });
 // Fallback: an account whose users.daieId isn't their Wasiyyah code (e.g. the
 // group admin's "KDE-0001", roster code 10363) is still linked from the

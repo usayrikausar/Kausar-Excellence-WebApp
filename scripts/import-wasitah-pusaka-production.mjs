@@ -55,10 +55,12 @@ const kodNum = (k) => (/^\d+$/.test(String(k)) ? Number(k) : 0);
 
 // --- Live profiles -------------------------------------------------------
 const usersSnap = await db.collection("users").get();
-const users = usersSnap.docs.filter((d) => !d.get("isStaff")).map((d) => ({ uid: d.id, ...d.data() }));
+// Profiles merged into another (mergedInto) are never a target; their old Kod
+// resolves to the current profile through formerDaieIds.
+const users = usersSnap.docs.filter((d) => !d.get("isStaff") && !d.get("mergedInto")).map((d) => ({ uid: d.id, ...d.data() }));
 const userById = new Map(users.map((u) => [u.uid, u]));
 const byKod = new Map();
-for (const u of users) if (u.daieId) byKod.set(String(u.daieId), [...(byKod.get(String(u.daieId)) ?? []), u]);
+for (const u of users) for (const k of [u.daieId, ...(u.formerDaieIds ?? [])]) if (k) byKod.set(String(k), [...(byKod.get(String(k)) ?? []), u]);
 // A Kod whose imported sales sit on another profile (e.g. a KDE company code on the KDE's own profile).
 const salesSnap = await db.collection("sales").select("uid", "sourceDaieId").get();
 const uidBySourceKod = new Map();

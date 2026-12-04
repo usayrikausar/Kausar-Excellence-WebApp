@@ -32,8 +32,8 @@ const snap = await db.collection("users").get();
 const byDaieId = new Map();
 for (const d of snap.docs) {
   const u = d.data();
-  if (u.isStaff || !u.daieId) continue;
-  byDaieId.set(String(u.daieId), [...(byDaieId.get(String(u.daieId)) ?? []), d]);
+  if (u.isStaff || !u.daieId || u.mergedInto) continue;
+  for (const k of [u.daieId, ...(u.formerDaieIds ?? [])]) byDaieId.set(String(k), [...(byDaieId.get(String(k)) ?? []), d]);
 }
 
 // Fallback: the profile that already holds this Daie ID's imported sales
