@@ -39,7 +39,7 @@ import { UNIT_LABELS } from "@/lib/constants";
 import { formatRM, isActiveStatus } from "@/lib/utils";
 import { computeMonthlyScore, type MonthKey, type MonthlyScore } from "@/lib/scoring";
 import { computeDpmPromotionStatus, type DpmPromotionStatus, type RecruitInput } from "@/lib/promotion";
-import { konvensyenFromSales, type KonvensyenCriterion, type KonvensyenRow } from "@/lib/konvensyen";
+import { isRookieEligible, isWithinKonvensyenPeriod, joinedInKonvensyenPeriod, konvensyenFromSales, type KonvensyenCriterion, type KonvensyenRow } from "@/lib/konvensyen";
 import type { AnalyticsMember, AnalyticsSale } from "@/lib/group-analytics";
 import { malaysiaToday, prevFyPerancangan, ytdPerancangan, yoyWindow } from "@/lib/yoy";
 import type { CaseOption } from "@/lib/sale-details";
@@ -1245,6 +1245,59 @@ export async function getTeamReportRows(user: CurrentUser, period: Period): Prom
     };
   });
   return { rows, dpmGroups };
+}
+
+// --- Group Konvensyen standing (report card page 2) ------------------------
+
+/** One person's Konvensyen figures for the FY, for the report card's optional group page. */
+export interface GroupAwardRow {
+  uid: string;
+  name: string;
+  daieId: string;
+  rank: CurrentUser["rank"];
+  rookie: boolean;
+  perancangan: number;
+  /** Al-Wasitah cases, every package. */
+  wasitah: number;
+  pusaka: number;
+  /** RRT: direct recruits who joined within the FY. */
+  recruits: number;
+}
+
+/**
+ * Konvensyen standing (HRT, WRT, PRT, RRT, with the rookie targets) for a
+ * daie and everyone in their group (splitOwnGroup), over the whole
+ * Konvensyen period. Lists only people with production or a recruit in the
+ * period; `others` counts the rest of the group.
+ */
+export async function getGroupAwardRows(leader: CurrentUser): Promise<{ rows: GroupAwardRow[]; others: number }> {
+  const everyone = await getDownline(leader);
+  const people = [leader, ...splitOwnGroup(leader, everyone).own];
+  const entries = (await getSaleEntriesForUids(people.map((p) => p.uid))).filter((e) => isWithinKonvensyenPeriod(e.date));
+  // Recruits are counted from everyone below the leader, so a recruit later
+  // promoted to DPM still counts as their recruiter's recruit.
+  const recruitsBy = new Map<string, number>();
+  for (const m of everyone) if (m.uplineId && joinedInKonvensyenPeriod(m.dateJoined)) recruitsBy.set(m.uplineId, (recruitsBy.get(m.uplineId) ?? 0) + 1);
+
+  const rows = people
+    .map((p) => {
+      const mine = entries.filter((e) => e.uid === p.uid);
+      const total = (cat: string, field: "amount" | "count") => mine.filter((e) => e.category === cat).reduce((t, e) => t + (e[field] ?? 0), 0);
+      return {
+        uid: p.uid,
+        name: p.name,
+        daieId: p.daieId,
+        rank: p.rank,
+        rookie: isRookieEligible(p.dateLicensed),
+        perancangan: total("perancangan", "amount"),
+        wasitah: total("pengurusan", "count"),
+        pusaka: total("kesPusaka", "amount"),
+        recruits: recruitsBy.get(p.uid) ?? 0,
+      };
+    })
+    .filter((r) => r.perancangan > 0 || r.wasitah > 0 || r.pusaka > 0 || r.recruits > 0)
+    .sort((a, b) => b.perancangan - a.perancangan || b.wasitah - a.wasitah || a.name.localeCompare(b.name));
+  return { rows, others: people.length - rows.length };
 }
 
 // --- Konvensyen & FY report -------------------------------------------------

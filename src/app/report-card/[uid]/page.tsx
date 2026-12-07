@@ -14,6 +14,7 @@ import {
   getContestProgressForUids,
   getUnits,
   getSalesSummary,
+  getGroupAwardRows,
   canViewDaie,
 } from "@/lib/data";
 import { currentMonthKey, TRAFFIC_LIGHT_STYLES, type MonthKey } from "@/lib/scoring";
@@ -21,7 +22,9 @@ import { isRookieEligible, konvensyenFromSales, KONVENSYEN_PERIOD } from "@/lib/
 import { RANK_LABELS, unitLabel } from "@/lib/constants";
 import { formatRM, formatDate, contractExpiryDate } from "@/lib/utils";
 import { cn } from "@/lib/utils";
+import Link from "next/link";
 import { ReportCardPrintButton } from "@/components/daie/report-card-print-button";
+import { GroupKonvensyenPage } from "@/components/daie/group-konvensyen-page";
 import { BackToAppButton } from "@/components/daie/back-to-app-button";
 import { ReportCardMonthSelect } from "@/components/daie/report-card-month-select";
 import { ReportPeriodSelect } from "@/components/daie/report-period-select";
@@ -120,7 +123,7 @@ export default async function ReportCardPage({
   searchParams,
 }: {
   params: Promise<{ uid: string }>;
-  searchParams: Promise<{ month?: string; period?: string; from?: string; to?: string; view?: string }>;
+  searchParams: Promise<{ month?: string; period?: string; from?: string; to?: string; view?: string; group?: string }>;
 }) {
   const { uid } = await params;
   const query = await searchParams;
@@ -217,6 +220,16 @@ export default async function ReportCardPage({
       )
     : null;
 
+  // Optional page 2: the group's Konvensyen standing (?group=1), for anyone
+  // with a group or a DPM/KDE rank. Not on the activity card.
+  const canShowGroupPage = view !== "activities" && (salesSummary.groupTotals !== null || target.rank !== "DM");
+  const showGroupPage = canShowGroupPage && query.group === "1";
+  const groupAward = showGroupPage ? await getGroupAwardRows(target) : null;
+  const groupToggle = new URLSearchParams();
+  for (const key of ["month", "period", "from", "to", "view"] as const) if (query[key]) groupToggle.set(key, query[key]!);
+  if (!showGroupPage) groupToggle.set("group", "1");
+  const groupToggleHref = `/report-card/${uid}${groupToggle.size ? `?${groupToggle.toString()}` : ""}`;
+
   return (
     <div className="min-h-full bg-[#E9ECF6] px-4 py-8 print:bg-white print:p-0">
       <div className="mx-auto mb-5 flex max-w-[820px] flex-wrap items-center justify-between gap-3 print:hidden">
@@ -231,6 +244,21 @@ export default async function ReportCardPage({
             <ReportCardMonthSelect basePath={`/report-card/${uid}`} monthKey={monthKey} />
           ) : (
             <ReportPeriodSelect basePath={`/report-card/${uid}`} period={period} />
+          )}
+          {canShowGroupPage && (
+            <Link
+              href={groupToggleHref}
+              id="toggle-group-page"
+              className={cn(
+                "inline-flex h-9 items-center gap-2 rounded-md border px-3 text-sm font-medium",
+                showGroupPage ? "border-primary bg-primary/10 text-primary" : "border-border bg-white text-ink hover:bg-muted",
+              )}
+            >
+              <span aria-hidden className={cn("flex h-4 w-4 items-center justify-center rounded-sm border text-[11px]", showGroupPage ? "border-primary bg-primary text-white" : "border-muted-foreground")}>
+                {showGroupPage ? "✓" : ""}
+              </span>
+              Include group list
+            </Link>
           )}
           <ReportCardPrintButton />
         </div>
@@ -470,7 +498,7 @@ export default async function ReportCardPage({
           <p className="mt-3 text-[11px] text-muted-foreground">
             Hibah RT is a single tiered award (RM100k/300k/500k/600k) on total Perancangan, as in the Konvensyen sheet — qualifying for a higher tier replaces the lower one, it doesn&rsquo;t stack.{" "}
             {isRookieEligible(target.dateLicensed) && "Rookie categories shown because this daie registered within the Rookie Terbaik window (Jul 2025–Dec 2026). "}
-            Perlantikan Round Table isn&rsquo;t shown — the app doesn&rsquo;t track a recruitment-appointment count yet.
+            Recruitment Round Table (10 direct recruits who joined in the FY) is on the optional group page (Include group list).
           </p>
         </div>
 
@@ -503,6 +531,16 @@ export default async function ReportCardPage({
           <span>Kausar Group Excellence — internal coaching document</span>
           <span>Confidential &middot; not for external distribution</span>
         </div>
+
+        {groupAward && (
+          <GroupKonvensyenPage
+            leaderName={target.name}
+            rows={groupAward.rows}
+            others={groupAward.others}
+            periodText={`${monthLabel(KONVENSYEN_PERIOD.start.slice(0, 7))} – ${monthLabel(KONVENSYEN_PERIOD.end.slice(0, 7))}`}
+            isKde={target.rank === "KDE"}
+          />
+        )}
       </div>
     </div>
   );

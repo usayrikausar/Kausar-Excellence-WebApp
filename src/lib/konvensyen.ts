@@ -18,6 +18,8 @@ export const KONVENSYEN_TARGETS = {
   pusakaAmount: 30_000,
   rookieAlWasitahKes: 25,
   rookiePerancangan: 60_000,
+  /** Recruitment Round Table (RRT): direct recruits who joined within the FY (agreed 2026-12-07). */
+  recruits: 10,
 } as const;
 
 /**
@@ -25,6 +27,18 @@ export const KONVENSYEN_TARGETS = {
  * Measured on TOTAL Perancangan in the period, as the Konvensyen sheet does (its HRT100K–600K columns are against JUMLAH) — agreed 2026-11-16.
  */
 export const HIBAH_TIERS = [100_000, 300_000, 500_000, 600_000] as const;
+
+/** Hibah RT standing for a Perancangan figure: the tier reached (null if none) and how far to the next one (next null once past the top tier). */
+export function hibahStanding(perancangan: number): { tier: number | null; next: number | null; short: number } {
+  const tier = [...HIBAH_TIERS].reverse().find((t) => perancangan >= t) ?? null;
+  const next = HIBAH_TIERS.find((t) => perancangan < t) ?? null;
+  return { tier, next, short: next === null ? 0 : next - perancangan };
+}
+
+/** Whether a join date (the sheet's "Bulan & Tahun") falls within the Konvensyen FY — what RRT counts. */
+export function joinedInKonvensyenPeriod(dateJoined: string | null | undefined): boolean {
+  return !!dateJoined && dateJoined >= KONVENSYEN_PERIOD.start && dateJoined <= KONVENSYEN_PERIOD.end;
+}
 
 export function isWithinKonvensyenPeriod(dateIso: string): boolean {
   return dateIso >= KONVENSYEN_PERIOD.start && dateIso <= KONVENSYEN_PERIOD.end;
