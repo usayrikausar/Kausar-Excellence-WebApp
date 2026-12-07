@@ -535,8 +535,7 @@ export default async function ReportCardPage({
         {groupAward && (
           <GroupKonvensyenPage
             leaderName={target.name}
-            rows={groupAward.rows}
-            others={groupAward.others}
+            rows={groupAward}
             periodText={`${monthLabel(KONVENSYEN_PERIOD.start.slice(0, 7))} – ${monthLabel(KONVENSYEN_PERIOD.end.slice(0, 7))}`}
             isKde={target.rank === "KDE"}
           />

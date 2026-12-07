@@ -1255,7 +1255,12 @@ export interface GroupAwardRow {
   name: string;
   daieId: string;
   rank: CurrentUser["rank"];
+  /** The report's own daie, someone they recruited, or someone further down (with who recruited them). */
+  relation: "self" | "direct" | "indirect";
+  recruiterName: string | null;
   rookie: boolean;
+  /** Any Perancangan, Al-Wasitah or Kes Pusaka in the period. */
+  producer: boolean;
   perancangan: number;
   /** Al-Wasitah cases, every package. */
   wasitah: number;
@@ -1266,11 +1271,11 @@ export interface GroupAwardRow {
 
 /**
  * Konvensyen standing (HRT, WRT, PRT, RRT, with the rookie targets) for a
- * daie and everyone in their group (splitOwnGroup), over the whole
- * Konvensyen period. Lists only people with production or a recruit in the
- * period; `others` counts the rest of the group.
+ * daie and everyone in their group (splitOwnGroup), direct and indirect,
+ * over the whole Konvensyen period. Producers first, most Perancangan to
+ * least; then everyone without production (agreed 2026-12-07).
  */
-export async function getGroupAwardRows(leader: CurrentUser): Promise<{ rows: GroupAwardRow[]; others: number }> {
+export async function getGroupAwardRows(leader: CurrentUser): Promise<GroupAwardRow[]> {
   const everyone = await getDownline(leader);
   const people = [leader, ...splitOwnGroup(leader, everyone).own];
   const entries = (await getSaleEntriesForUids(people.map((p) => p.uid))).filter((e) => isWithinKonvensyenPeriod(e.date));
@@ -1279,25 +1284,39 @@ export async function getGroupAwardRows(leader: CurrentUser): Promise<{ rows: Gr
   const recruitsBy = new Map<string, number>();
   for (const m of everyone) if (m.uplineId && joinedInKonvensyenPeriod(m.dateJoined)) recruitsBy.set(m.uplineId, (recruitsBy.get(m.uplineId) ?? 0) + 1);
 
-  const rows = people
-    .map((p) => {
+  const nameOf = new Map([leader, ...everyone].map((p) => [p.uid, p.name]));
+
+  return people
+    .map((p): GroupAwardRow => {
       const mine = entries.filter((e) => e.uid === p.uid);
       const total = (cat: string, field: "amount" | "count") => mine.filter((e) => e.category === cat).reduce((t, e) => t + (e[field] ?? 0), 0);
+      const perancangan = total("perancangan", "amount");
+      const wasitah = total("pengurusan", "count");
+      const pusaka = total("kesPusaka", "amount");
       return {
         uid: p.uid,
         name: p.name,
         daieId: p.daieId,
         rank: p.rank,
+        relation: p.uid === leader.uid ? "self" : p.uplineId === leader.uid ? "direct" : "indirect",
+        recruiterName: p.uid === leader.uid || !p.uplineId ? null : (nameOf.get(p.uplineId) ?? null),
         rookie: isRookieEligible(p.dateLicensed),
-        perancangan: total("perancangan", "amount"),
-        wasitah: total("pengurusan", "count"),
-        pusaka: total("kesPusaka", "amount"),
+        producer: perancangan > 0 || wasitah > 0 || pusaka > 0,
+        perancangan,
+        wasitah,
+        pusaka,
         recruits: recruitsBy.get(p.uid) ?? 0,
       };
     })
-    .filter((r) => r.perancangan > 0 || r.wasitah > 0 || r.pusaka > 0 || r.recruits > 0)
-    .sort((a, b) => b.perancangan - a.perancangan || b.wasitah - a.wasitah || a.name.localeCompare(b.name));
-  return { rows, others: people.length - rows.length };
+    .sort(
+      (a, b) =>
+        Number(b.producer) - Number(a.producer) ||
+        b.perancangan - a.perancangan ||
+        b.wasitah - a.wasitah ||
+        b.pusaka - a.pusaka ||
+        b.recruits - a.recruits ||
+        a.name.localeCompare(b.name),
+    );
 }
 
 // --- Konvensyen & FY report -------------------------------------------------
