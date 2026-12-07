@@ -35,7 +35,7 @@ const rmTotal = (f: MonthFigures) => f.perancangan + f.pusakaBesar + f.pusakaKec
  * On-screen sales tracking for one daie and one period (a month or a range of months) — the sales half of
  * the printable report card, moved onto My Sales & Collection so an
  * upline/mentor can follow a daie's sales without leaving the tab. "Group"
- * figures are the daie plus their whole downline.
+ * figures are the daie plus their group (lib/data.ts splitOwnGroup).
  */
 export function SalesTrackingCard({
   uid,
@@ -52,9 +52,9 @@ export function SalesTrackingCard({
   period: Period;
   entries: SaleEntry[];
   collections: CollectionEntry[];
-  /** Sale entries for the daie + their whole downline, or null when they have no downline. */
+  /** Sale entries for the daie + their group, or null when they have none. */
   groupEntries: SaleEntry[] | null;
-  /** Collection entries for the daie + their whole downline, or null when they have no downline. */
+  /** Collection entries for the daie + their group, or null when they have none. */
   groupCollections?: CollectionEntry[] | null;
   salesGoal: number | null;
 }) {

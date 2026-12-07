@@ -145,6 +145,45 @@ export async function getDownline(user: CurrentUser): Promise<CurrentUser[]> {
   return snap.docs.map(toCurrentUser).filter((u) => u.uid !== user.uid && !u.isStaff);
 }
 
+/** A DPM group under someone: the DPM where a line of their downline stops, and everyone under that DPM. */
+export interface DpmGroup {
+  leader: CurrentUser;
+  members: CurrentUser[];
+}
+
+/**
+ * Who counts in a daie's group sales (agreed 2026-12-07). A KDE's group (and
+ * a Group Admin's) is everyone under them. A DPM's or DM's group stops at the
+ * next DPM down each line: a recruit promoted to DPM takes their whole team
+ * into their own group, at every level of the chain (DPM A recruits DM B, B
+ * becomes DPM: A's group no longer counts B or anyone under B). Uses each
+ * person's current rank — the app has no promotion dates.
+ *
+ * `own` is the group itself (excluding the daie); `dpmGroups` are the DPM
+ * groups below it, for information only.
+ */
+export function splitOwnGroup(leader: CurrentUser, downline: CurrentUser[]): { own: CurrentUser[]; dpmGroups: DpmGroup[] } {
+  if (leader.rank === "KDE" || leader.isGroupAdmin) return { own: downline, dpmGroups: [] };
+  const byUid = new Map(downline.map((m) => [m.uid, m]));
+  const isLead = (uid: string) => {
+    const rank = byUid.get(uid)?.rank;
+    return rank === "DPM" || rank === "KDE";
+  };
+  const own: CurrentUser[] = [];
+  const groups = new Map<string, DpmGroup>();
+  for (const m of downline) {
+    const i = m.lineagePath.indexOf(leader.uid);
+    if (i === -1) { own.push(m); continue; }
+    // The line from just below the leader down to this member.
+    const stop = [...m.lineagePath.slice(i + 1), m.uid].find(isLead);
+    if (!stop) { own.push(m); continue; }
+    const g = groups.get(stop) ?? { leader: byUid.get(stop)!, members: [] };
+    if (stop !== m.uid) g.members.push(m);
+    groups.set(stop, g);
+  }
+  return { own, dpmGroups: [...groups.values()] };
+}
+
 /**
  * Whose report a page should show when an upline/mentor passes `?daie=<uid>`:
  * that person if they're in the viewer's downline (any depth — group admins'
@@ -672,13 +711,14 @@ export interface SalesSummary {
 }
 
 /**
- * Personal totals + "My Total Group Production" (personal + whole downline,
- * whatever depth) in one shot — used by Sales & Collection, Reports, and
+ * Personal totals + "My Total Group Production" (personal + their group —
+ * see splitOwnGroup: a KDE's whole downline, a DPM's/DM's stops at the next
+ * DPM) in one shot — used by Sales & Collection, the report card and
  * elsewhere so the personal-vs-group split stays identical everywhere
  * rather than being recomputed slightly differently per page.
  */
 export async function getSalesSummary(user: CurrentUser): Promise<SalesSummary> {
-  return getSalesSummaryFor(user, await getDownline(user));
+  return getSalesSummaryFor(user, splitOwnGroup(user, await getDownline(user)).own);
 }
 
 /** getSalesSummary over an explicit member list — e.g. a KDE's whole unit (see getScopeMembers) instead of their personal lineage. */
@@ -1091,13 +1131,27 @@ export interface TeamReportRow {
   active: boolean;
 }
 
+/** A DPM group below the Team Report's owner: shown for information, not counted in their group (see splitOwnGroup). */
+export interface DpmGroupSummary {
+  uid: string;
+  name: string;
+  daieId: string;
+  unitId: string;
+  /** The DPM plus everyone in their group. */
+  people: number;
+  /** Production in the report's period (DPM + their whole team). Wasitah is a case count; the rest RM. */
+  perancangan: number;
+  wasitah: number;
+  pusaka: number;
+}
+
 /**
- * One row per downline member, with everything the printable Team Report
- * needs across all three of its views. Group admins' `getDownline` already
- * returns everyone across all 5 units; anyone else (a KDE, a DPM) gets just
- * their own lineage — so this one function naturally serves both "super
- * admin prints the whole company" and "each group's own leader prints their
- * own group" without any special-casing.
+ * One row per member of the viewer's group, with everything the printable
+ * Team Report needs across all its views. Group admins' `getDownline`
+ * already returns everyone across all 5 units; a KDE gets their whole
+ * lineage; a DPM or DM gets their own group, which stops at the next DPM
+ * down each line (splitOwnGroup) — those DPM groups come back separately in
+ * `dpmGroups`, totalled per DPM.
  *
  * Sales/collection entries are fetched once in two BATCHED queries for the
  * whole team (bounded by getSaleEntriesForUids' chunking, not one query per
@@ -1106,18 +1160,39 @@ export interface TeamReportRow {
  * existing Reports page already pays — since that itself composes 3
  * different per-uid queries and isn't easily batched further.
  */
-export async function getTeamReportRows(user: CurrentUser, period: Period): Promise<TeamReportRow[]> {
+export async function getTeamReportRows(user: CurrentUser, period: Period): Promise<{ rows: TeamReportRow[]; dpmGroups: DpmGroupSummary[] }> {
   // The traffic light is monthly: over a range it scores the period's last month.
   const monthKey: MonthKey = period.to;
-  const downline = await getDownline(user);
-  if (downline.length === 0) return [];
+  const { own: downline, dpmGroups: groups } = splitOwnGroup(user, await getDownline(user));
+  if (downline.length === 0 && groups.length === 0) return { rows: [], dpmGroups: [] };
 
   const uids = downline.map((m) => m.uid);
-  const [saleEntries, collectionEntries, scoresByUid] = await Promise.all([
+  const groupUids = groups.flatMap((g) => [g.leader.uid, ...g.members.map((m) => m.uid)]);
+  const [saleEntries, collectionEntries, scoresByUid, groupEntries] = await Promise.all([
     getSaleEntriesForUids(uids),
     getCollectionEntriesForUids(uids),
     getMonthlyScoresForUids(uids, monthKey),
+    groupUids.length ? getSaleEntriesForUids(groupUids) : Promise.resolve([] as SaleEntry[]),
   ]);
+
+  const groupInPeriod = groupEntries.filter((e) => inPeriod(e.date, period));
+  const dpmGroups: DpmGroupSummary[] = groups
+    .map((g) => {
+      const members = new Set([g.leader.uid, ...g.members.map((m) => m.uid)]);
+      const mine = groupInPeriod.filter((e) => members.has(e.uid));
+      const total = (cat: string, field: "amount" | "count") => mine.filter((e) => e.category === cat).reduce((t, e) => t + (e[field] ?? 0), 0);
+      return {
+        uid: g.leader.uid,
+        name: g.leader.name,
+        daieId: g.leader.daieId,
+        unitId: g.leader.unitId,
+        people: members.size,
+        perancangan: total("perancangan", "amount"),
+        wasitah: total("pengurusan", "count"),
+        pusaka: total("kesPusaka", "amount"),
+      };
+    })
+    .sort((a, b) => b.perancangan - a.perancangan || a.name.localeCompare(b.name));
 
   const salesByUid = new Map<string, SaleEntry[]>();
   for (const e of saleEntries) {
@@ -1129,7 +1204,7 @@ export async function getTeamReportRows(user: CurrentUser, period: Period): Prom
   for (const c of collectionEntries) collectedByUid.set(c.uid, (collectedByUid.get(c.uid) ?? 0) + c.amountCollected);
   const window = yoyWindow(malaysiaToday());
 
-  return downline.map((member) => {
+  const rows = downline.map((member) => {
     const entries = salesByUid.get(member.uid) ?? [];
     const sales: SalesTotals = {
       perancangan: entries.filter((e) => e.category === "perancangan").reduce((s, e) => s + (e.amount ?? 0), 0),
@@ -1169,6 +1244,7 @@ export async function getTeamReportRows(user: CurrentUser, period: Period): Prom
       active: isActiveStatus(member),
     };
   });
+  return { rows, dpmGroups };
 }
 
 // --- Konvensyen & FY report -------------------------------------------------

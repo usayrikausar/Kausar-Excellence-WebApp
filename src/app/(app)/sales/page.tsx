@@ -3,6 +3,7 @@ import {
   getSalesSummary,
   getProspectsForUid,
   getDownline,
+  splitOwnGroup,
   pickViewedDaie,
   getSaleEntriesForUids,
   getCollectionEntriesForUid,
@@ -59,7 +60,12 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
   const [members, units] = await Promise.all([getScopeMembers(user, scope), getUnits()]);
   const pickable = totalsOnly ? members.filter((m) => m.unitId === user.unitId) : members;
   const viewed = pickViewedDaie(user, pickable, daieParam);
-  const viewedDownline = viewed.uid === user.uid ? pickable : await getDownline(viewed);
+  // Group sales: a KDE's whole unit / downline; a DPM's or DM's own group,
+  // which stops at the next DPM (splitOwnGroup).
+  const viewedDownline =
+    viewed.uid === user.uid
+      ? scope.kind === "lineage" ? splitOwnGroup(user, pickable).own : pickable
+      : splitOwnGroup(viewed, await getDownline(viewed)).own;
   // Same FY-start window Home's dashboard asks for, so both share one cached read.
   const fyStart = KONVENSYEN_PERIOD.start.slice(0, 7);
   // Per unit, summed over the period (one row per unit).

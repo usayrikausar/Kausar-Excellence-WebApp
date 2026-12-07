@@ -7,6 +7,8 @@ import { ReportPeriodSelect } from "@/components/daie/report-period-select";
 import { TeamReportTable } from "@/components/daie/team-report-table";
 import { malaysiaToday, yoyWindow } from "@/lib/yoy";
 import { monthLabel, periodLabel, resolvePeriod } from "@/lib/period";
+import { unitLabel } from "@/lib/constants";
+import { formatRM } from "@/lib/utils";
 
 export default async function TeamReportPage({
   searchParams,
@@ -18,7 +20,7 @@ export default async function TeamReportPage({
   const period = resolvePeriod(query, currentMonthKey());
   const initialView = query.view === "producers" || query.view === "sales" || query.view === "konvensyen" || query.view === "yoy" ? query.view : "traffic";
 
-  const [rows, units] = await Promise.all([getTeamReportRows(user, period), getUnits()]);
+  const [{ rows, dpmGroups }, units] = await Promise.all([getTeamReportRows(user, period), getUnits()]);
   const unitCount = new Set(rows.map((r) => r.unitId)).size;
 
   return (
@@ -56,6 +58,44 @@ export default async function TeamReportPage({
           trafficMonthLabel={period.kind === "month" ? null : monthLabel(period.to)}
           initialView={initialView}
         />
+
+        {dpmGroups.length > 0 && (
+          <div className="border-t border-border px-6 py-5 print:break-inside-avoid">
+            <div className="font-[family-name:var(--font-display)] text-base font-bold text-ink">DPM groups under you</div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              When someone in your line is promoted to DPM, they and their whole team form their own group. Shown here for information only: not counted in your
+              group above. {periodLabel(period)}.
+            </p>
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full border-collapse text-[12.5px]">
+                <thead>
+                  <tr className="border-b border-border text-left text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    <th className="px-3 py-2">DPM</th>
+                    <th className="px-3 py-2">Kod</th>
+                    {unitCount > 1 && <th className="px-3 py-2">Unit</th>}
+                    <th className="px-3 py-2 text-right">People</th>
+                    <th className="px-3 py-2 text-right">Perancangan</th>
+                    <th className="px-3 py-2 text-right">Wasitah</th>
+                    <th className="px-3 py-2 text-right">Kes Pusaka</th>
+                  </tr>
+                </thead>
+                <tbody className="tabular-nums">
+                  {dpmGroups.map((g) => (
+                    <tr key={g.uid} className="border-b border-border/60">
+                      <td className="px-3 py-2 font-medium text-ink">{g.name}</td>
+                      <td className="px-3 py-2 text-muted-foreground">{g.daieId}</td>
+                      {unitCount > 1 && <td className="px-3 py-2 text-muted-foreground">{unitLabel(g.unitId, units)}</td>}
+                      <td className="px-3 py-2 text-right text-ink">{g.people}</td>
+                      <td className="px-3 py-2 text-right text-ink">{formatRM(g.perancangan)}</td>
+                      <td className="px-3 py-2 text-right text-ink">{g.wasitah}</td>
+                      <td className="px-3 py-2 text-right text-ink">{formatRM(g.pusaka)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

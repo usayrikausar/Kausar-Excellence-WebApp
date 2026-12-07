@@ -8,6 +8,7 @@ import {
   getCollectionEntriesForUid,
   getCollectionEntriesForUids,
   getDownline,
+  splitOwnGroup,
   getGoal,
   getContests,
   getContestProgressForUids,
@@ -172,9 +173,10 @@ export default async function ReportCardPage({
 
   const monthCollection = collectionEntries.filter((e) => inPeriod(e.date, period)).reduce((s, e) => s + e.amountCollected, 0);
 
-  // Group = this daie + their whole downline, for the SAME month as the
+  // Group = this daie + their group (a KDE's whole downline; a DPM's/DM's
+  // stops at the next DPM — splitOwnGroup), for the SAME month as the
   // personal figures above (career-to-date stays alongside for reference).
-  const downline = salesSummary.groupTotals ? await getDownline(target) : [];
+  const { own: downline, dpmGroups } = salesSummary.groupTotals ? splitOwnGroup(target, await getDownline(target)) : { own: [], dpmGroups: [] };
   const groupUids = [uid, ...downline.map((m) => m.uid)];
   const [groupSaleEntries, groupCollectionEntries] = downline.length
     ? await Promise.all([getSaleEntriesForUids(groupUids), getCollectionEntriesForUids(groupUids)])
@@ -204,7 +206,7 @@ export default async function ReportCardPage({
 
   // Year on year: Perancangan per month, FY24/25 vs FY25/26 completed months
   // (independent of the period picked above — see lib/yoy.ts). Group = this
-  // daie plus today's downline.
+  // daie plus today's group (as above).
   const yoyWin = yoyWindow(malaysiaToday());
   const yoyPersonal = compareYoy(prevFyPerancangan(target), ytdPerancangan(saleEntries, yoyWin), yoyWin);
   const yoyGroup = downline.length
@@ -360,7 +362,7 @@ export default async function ReportCardPage({
 
         {salesSummary.groupTotals && (
           <div className="border-b border-border px-9 py-5 print:break-inside-avoid">
-            <SectionTitle hint={`${periodLabel(period)} · ${salesSummary.groupStatusCounts?.active ?? 0} active downline`}>Personal &amp; group production</SectionTitle>
+            <SectionTitle hint={`${periodLabel(period)} · ${salesSummary.groupStatusCounts?.active ?? 0} active in group${dpmGroups.length ? ` · excludes ${dpmGroups.length} DPM group${dpmGroups.length > 1 ? "s" : ""} below` : ""}`}>Personal &amp; group production</SectionTitle>
             <table className="w-full border-collapse text-[12.5px]">
               <thead>
                 <tr>
@@ -392,7 +394,7 @@ export default async function ReportCardPage({
                 </tr>
               </tbody>
             </table>
-            <p className="mt-2.5 text-[11px] text-muted-foreground">Group = this daie plus their whole downline. Collection is payments received for Perancangan cases.</p>
+            <p className="mt-2.5 text-[11px] text-muted-foreground">Group = this daie plus {target.rank === "KDE" ? "everyone under them" : "their group, which stops at any DPM below them (a DPM’s team is counted in that DPM’s own group)"}. Collection is payments received for Perancangan cases.</p>
           </div>
         )}
 
@@ -421,7 +423,7 @@ export default async function ReportCardPage({
           </table>
           <div className="mt-2.5 space-y-0.5 text-[11px] text-muted-foreground">
             <p>Personal: {yoyFormula(yoyPersonal, yoyWin, formatRM)}.</p>
-            {yoyGroup && <p>Group (this daie + today&rsquo;s downline): {yoyFormula(yoyGroup, yoyWin, formatRM)}.</p>}
+            {yoyGroup && <p>Group (this daie + today&rsquo;s group): {yoyFormula(yoyGroup, yoyWin, formatRM)}.</p>}
             <p>{PREV_FY.key} from the Konvensyen {PREV_FY.key} sheet. The month in progress is left out so it doesn&rsquo;t pull the average down.</p>
           </div>
         </div>

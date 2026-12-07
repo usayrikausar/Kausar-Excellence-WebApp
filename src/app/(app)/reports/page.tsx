@@ -3,6 +3,7 @@ import { Users, FileText, Trophy, BarChart3 } from "lucide-react";
 import { requireDaie } from "@/lib/auth/session";
 import {
   getSalesSummaryFor,
+  splitOwnGroup,
   getSaleEntriesForUids,
   getTeamWithTotalsFor,
   getMonthlyScoresForUids,
@@ -57,7 +58,8 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
   // personal production folded into that unit's group total.
   const includeSelf = scope.kind !== "unit" || scope.unitId === user.unitId;
   const [summary, team, unitTotals] = await Promise.all([
-    getSalesSummaryFor(user, members, includeSelf),
+    // A DPM's or DM's group stops at the next DPM (splitOwnGroup); the team list below still shows everyone.
+    getSalesSummaryFor(user, scope.kind === "lineage" ? splitOwnGroup(user, members).own : members, includeSelf),
     getTeamWithTotalsFor(members),
     scope.kind === "lineage" ? Promise.resolve(null) : getUnitSalesTotals(),
   ]);
