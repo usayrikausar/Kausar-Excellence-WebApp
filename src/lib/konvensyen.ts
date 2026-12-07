@@ -7,7 +7,8 @@
 // a fact.
 
 export const KONVENSYEN_PERIOD = { start: "2025-07-01", end: "2026-12-31" } as const;
-export const ROOKIE_WINDOW = { start: "2025-05-01", end: "2026-10-31" } as const;
+/** New licences registered within the FY count as rookies, renewals under a new Kod included (agreed 2026-12-07). */
+export const ROOKIE_WINDOW = { start: "2025-07-01", end: "2026-12-31" } as const;
 
 /** Kausar Group FY25/26 Perancangan target (group only — no unit targets), from the official FY sales update of 16 Nov 2026. */
 export const FY_GROUP_TARGET = 20_909_436.11;

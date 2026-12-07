@@ -467,7 +467,7 @@ export default async function ReportCardPage({
           </div>
           <p className="mt-3 text-[11px] text-muted-foreground">
             Hibah RT is a single tiered award (RM100k/300k/500k/600k) on total Perancangan, as in the Konvensyen sheet — qualifying for a higher tier replaces the lower one, it doesn&rsquo;t stack.{" "}
-            {isRookieEligible(target.dateLicensed) && "Rookie categories shown because this daie registered within the Rookie Terbaik window (May 2025–Oct 2026). "}
+            {isRookieEligible(target.dateLicensed) && "Rookie categories shown because this daie registered within the Rookie Terbaik window (Jul 2025–Dec 2026). "}
             Perlantikan Round Table isn&rsquo;t shown — the app doesn&rsquo;t track a recruitment-appointment count yet.
           </p>
         </div>
