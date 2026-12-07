@@ -63,8 +63,8 @@ export default async function TeamReportPage({
           <div className="border-t border-border px-6 py-5 print:break-inside-avoid">
             <div className="font-[family-name:var(--font-display)] text-base font-bold text-ink">DPM groups under you</div>
             <p className="mt-1 text-xs text-muted-foreground">
-              When someone in your line is promoted to DPM, they and their whole team form their own group. Shown here for information only: not counted in your
-              group above. {periodLabel(period)}.
+              When someone in your line is promoted to DPM, they and their whole team form their own group from the month of promotion. Their figures here
+              are from that month (for information only). What they produced before it is counted in your group above. {periodLabel(period)}.
             </p>
             <div className="mt-3 overflow-x-auto">
               <table className="w-full border-collapse text-[12.5px]">

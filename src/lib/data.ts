@@ -11,6 +11,7 @@ import "server-only";
 import { adminDb } from "@/lib/firebase/admin";
 import type {
   CurrentUser,
+  GroupWindow,
   SaleDoc,
   SaleEntry,
   CollectionDoc,
@@ -39,7 +40,7 @@ import { UNIT_LABELS } from "@/lib/constants";
 import { formatRM, isActiveStatus } from "@/lib/utils";
 import { computeMonthlyScore, type MonthKey, type MonthlyScore } from "@/lib/scoring";
 import { computeDpmPromotionStatus, type DpmPromotionStatus, type RecruitInput } from "@/lib/promotion";
-import { isRookieEligible, isWithinKonvensyenPeriod, joinedInKonvensyenPeriod, konvensyenFromSales, type KonvensyenCriterion, type KonvensyenRow } from "@/lib/konvensyen";
+import { isRookieEligible, isWithinKonvensyenPeriod, joinedInKonvensyenPeriod, KONVENSYEN_PERIOD, konvensyenFromSales, type KonvensyenCriterion, type KonvensyenRow } from "@/lib/konvensyen";
 import type { AnalyticsMember, AnalyticsSale } from "@/lib/group-analytics";
 import { malaysiaToday, prevFyPerancangan, ytdPerancangan, yoyWindow } from "@/lib/yoy";
 import type { CaseOption } from "@/lib/sale-details";
@@ -76,6 +77,7 @@ function toCurrentUser(doc: QueryDocumentSnapshot<DocumentData>): CurrentUser {
     fyHistory: data.fyHistory ?? null,
     recordOnly: data.recordOnly === true,
     isStaff: data.isStaff === true,
+    dpmSince: data.dpmSince ?? null,
   };
 }
 
@@ -149,37 +151,85 @@ export async function getDownline(user: CurrentUser): Promise<CurrentUser[]> {
 export interface DpmGroup {
   leader: CurrentUser;
   members: CurrentUser[];
+  /** Month the DPM's own group starts (their dpmSince); null = before the FY, so all of it. */
+  from: string | null;
 }
 
 /**
- * Who counts in a daie's group sales (agreed 2026-12-07). A KDE's group (and
- * a Group Admin's) is everyone under them. A DPM's or DM's group stops at the
- * next DPM down each line: a recruit promoted to DPM takes their whole team
- * into their own group, at every level of the chain (DPM A recruits DM B, B
- * becomes DPM: A's group no longer counts B or anyone under B). Uses each
- * person's current rank — the app has no promotion dates.
+ * The month from which someone leads their own group: "" for a DPM/KDE with
+ * no known promotion month (always), their dpmSince month, or null for a DM.
+ */
+function leadsFrom(u: CurrentUser | undefined): string | null {
+  if (!u || (u.rank !== "DPM" && u.rank !== "KDE")) return null;
+  return u.rank === "DPM" && u.dpmSince ? u.dpmSince.slice(0, 7) : "";
+}
+
+/** The leader's own production counts in their group total from their DPM promotion month, if known. */
+export function leaderGroupWindow(leader: CurrentUser): GroupWindow | null {
+  if (leader.rank === "KDE" || leader.isGroupAdmin) return null;
+  const from = leadsFrom(leader);
+  return from ? { from, before: null } : null;
+}
+
+/** Whether a dated entry (ISO date) falls in a group window. */
+export function inGroupWindow(isoDate: string, w: GroupWindow | null | undefined): boolean {
+  if (!w) return true;
+  const m = isoDate.slice(0, 7);
+  return (w.from === null || m >= w.from) && (w.before === null || m < w.before);
+}
+
+/**
+ * The entries (sales or collections) that count toward `leader`'s group
+ * total: their own (from their promotion month) and each member's within the
+ * member's groupWindow. `own` is splitOwnGroup(...).own.
+ */
+export function countedInGroup<T extends { uid: string; date: string }>(entries: T[], leader: CurrentUser, own: CurrentUser[], includeLeader = true): T[] {
+  const windows = new Map<string, GroupWindow | null>(own.map((m) => [m.uid, m.groupWindow ?? null]));
+  if (includeLeader) windows.set(leader.uid, leaderGroupWindow(leader));
+  return entries.filter((e) => windows.has(e.uid) && inGroupWindow(e.date, windows.get(e.uid)));
+}
+
+/**
+ * Who counts in a daie's group sales. A KDE's group (and a Group Admin's) is
+ * everyone under them. A DPM's or DM's group stops at the next DPM down each
+ * line, at every level of the chain — but only from that DPM's promotion
+ * (confirmed with Wasiyyah 2026-12-07): DPM A recruits DM B; B's and B's
+ * team's production counts in A's group until the month B becomes DPM, and
+ * in B's own group from that month on. A DPM with no dpmSince was promoted
+ * before the FY, so their line is never in A's group. A promoted daie's own
+ * group likewise only counts from their promotion month.
  *
- * `own` is the group itself (excluding the daie); `dpmGroups` are the DPM
- * groups below it, for information only.
+ * `own` is the group itself (excluding the daie); members who count for only
+ * part of the time carry a groupWindow — use countedInGroup to total their
+ * entries. `dpmGroups` are the DPM groups below, for information only.
  */
 export function splitOwnGroup(leader: CurrentUser, downline: CurrentUser[]): { own: CurrentUser[]; dpmGroups: DpmGroup[] } {
   if (leader.rank === "KDE" || leader.isGroupAdmin) return { own: downline, dpmGroups: [] };
   const byUid = new Map(downline.map((m) => [m.uid, m]));
-  const isLead = (uid: string) => {
-    const rank = byUid.get(uid)?.rank;
-    return rank === "DPM" || rank === "KDE";
-  };
+  const from = leaderGroupWindow(leader)?.from ?? null;
   const own: CurrentUser[] = [];
   const groups = new Map<string, DpmGroup>();
   for (const m of downline) {
     const i = m.lineagePath.indexOf(leader.uid);
     if (i === -1) { own.push(m); continue; }
-    // The line from just below the leader down to this member.
-    const stop = [...m.lineagePath.slice(i + 1), m.uid].find(isLead);
-    if (!stop) { own.push(m); continue; }
-    const g = groups.get(stop) ?? { leader: byUid.get(stop)!, members: [] };
-    if (stop !== m.uid) g.members.push(m);
-    groups.set(stop, g);
+    // The line from just below the leader down to this member: the first DPM
+    // on it heads the member's DPM group; the earliest promotion on it is
+    // when the member leaves the leader's group.
+    let stop: string | null = null;
+    let before: string | null = null;
+    for (const uid of [...m.lineagePath.slice(i + 1), m.uid]) {
+      const lf = leadsFrom(byUid.get(uid));
+      if (lf === null) continue;
+      stop ??= uid;
+      if (before === null || lf < before) before = lf;
+    }
+    if (stop) {
+      const g = groups.get(stop) ?? { leader: byUid.get(stop)!, members: [], from: leadsFrom(byUid.get(stop)) || null };
+      if (stop !== m.uid) g.members.push(m);
+      groups.set(stop, g);
+    }
+    if (before === "" || (before !== null && from !== null && before <= from)) continue;
+    own.push(before === null && from === null ? m : { ...m, groupWindow: { from, before } });
   }
   return { own, dpmGroups: [...groups.values()] };
 }
@@ -287,7 +337,7 @@ function emptySalesTotals(): SalesTotals {
   };
 }
 
-function applySaleToTotals(totals: SalesTotals, sale: SaleDoc): void {
+function applySaleToTotals(totals: SalesTotals, sale: Pick<SaleDoc, "category" | "subCategory" | "amount" | "count">): void {
   if (sale.category === "perancangan") {
     totals.perancangan += sale.amount ?? 0;
     if (sale.subCategory === "hibah") totals.perancanganHibah += sale.amount ?? 0;
@@ -721,17 +771,36 @@ export async function getSalesSummary(user: CurrentUser): Promise<SalesSummary> 
   return getSalesSummaryFor(user, splitOwnGroup(user, await getDownline(user)).own);
 }
 
-/** getSalesSummary over an explicit member list — e.g. a KDE's whole unit (see getScopeMembers) instead of their personal lineage. */
+/** Sales + collection totals from already-loaded entries. */
+function totalsFromEntries(sales: SaleEntry[], collections: CollectionEntry[]): SalesTotals {
+  const totals = emptySalesTotals();
+  for (const e of sales) applySaleToTotals(totals, e);
+  for (const c of collections) totals.collectionTotal += c.amountCollected;
+  return totals;
+}
+
+/**
+ * getSalesSummary over an explicit member list — e.g. a KDE's whole unit (see
+ * getScopeMembers) instead of their personal lineage. Members carrying a
+ * groupWindow (splitOwnGroup) count only in those months, and a promoted
+ * DPM's own production only from their promotion month.
+ */
 export async function getSalesSummaryFor(user: CurrentUser, downline: CurrentUser[], includeSelfInGroup = true): Promise<SalesSummary> {
-  const totalsByUid = await getSalesTotalsForUids([user.uid, ...downline.map((m) => m.uid)]);
-  const personalTotals = totalsByUid.get(user.uid) ?? emptySalesTotals();
+  const uids = [user.uid, ...downline.map((m) => m.uid)];
+  const [sales, collections] = await Promise.all([getSaleEntriesForUids(uids), getCollectionEntriesForUids(uids)]);
+  const personalTotals = totalsFromEntries(
+    sales.filter((e) => e.uid === user.uid),
+    collections.filter((c) => c.uid === user.uid),
+  );
 
   if (downline.length === 0) {
     return { personalTotals, groupTotals: null, groupStatusCounts: null };
   }
 
-  const memberTotals = downline.map((m) => totalsByUid.get(m.uid) ?? emptySalesTotals());
-  const groupTotals = sumTotals(includeSelfInGroup ? [personalTotals, ...memberTotals] : memberTotals);
+  const groupTotals = totalsFromEntries(
+    countedInGroup(sales, user, downline, includeSelfInGroup),
+    countedInGroup(collections, user, downline, includeSelfInGroup),
+  );
   const groupStatusCounts = {
     active: downline.filter(isActiveStatus).length,
     expired: downline.filter((m) => !isActiveStatus(m)).length,
@@ -1179,7 +1248,8 @@ export async function getTeamReportRows(user: CurrentUser, period: Period): Prom
   const dpmGroups: DpmGroupSummary[] = groups
     .map((g) => {
       const members = new Set([g.leader.uid, ...g.members.map((m) => m.uid)]);
-      const mine = groupInPeriod.filter((e) => members.has(e.uid));
+      // A DPM promoted this FY: their group's figures from the promotion month.
+      const mine = groupInPeriod.filter((e) => members.has(e.uid) && inGroupWindow(e.date, g.from ? { from: g.from, before: null } : null));
       const total = (cat: string, field: "amount" | "count") => mine.filter((e) => e.category === cat).reduce((t, e) => t + (e[field] ?? 0), 0);
       return {
         uid: g.leader.uid,
@@ -1201,11 +1271,15 @@ export async function getTeamReportRows(user: CurrentUser, period: Period): Prom
     salesByUid.set(e.uid, list);
   }
   const collectedByUid = new Map<string, number>();
-  for (const c of collectionEntries) collectedByUid.set(c.uid, (collectedByUid.get(c.uid) ?? 0) + c.amountCollected);
+  const windowOf = new Map(downline.map((m) => [m.uid, m.groupWindow]));
+  for (const c of collectionEntries) if (inGroupWindow(c.date, windowOf.get(c.uid))) collectedByUid.set(c.uid, (collectedByUid.get(c.uid) ?? 0) + c.amountCollected);
   const window = yoyWindow(malaysiaToday());
 
   const rows = downline.map((member) => {
-    const entries = salesByUid.get(member.uid) ?? [];
+    // Konvensyen awards are personal (all of the FY); the rest is what the
+    // member brought to this group (their groupWindow, if promoted later).
+    const allEntries = salesByUid.get(member.uid) ?? [];
+    const entries = allEntries.filter((e) => inGroupWindow(e.date, member.groupWindow));
     const sales: SalesTotals = {
       perancangan: entries.filter((e) => e.category === "perancangan").reduce((s, e) => s + (e.amount ?? 0), 0),
       perancanganWasiat: entries.filter((e) => e.category === "perancangan" && e.subCategory !== "hibah").reduce((s, e) => s + (e.amount ?? 0), 0),
@@ -1219,7 +1293,7 @@ export async function getTeamReportRows(user: CurrentUser, period: Period): Prom
       collectionTotal: collectedByUid.get(member.uid) ?? 0,
     };
 
-    const konvensyen = konvensyenFromSales(entries, member.dateLicensed);
+    const konvensyen = konvensyenFromSales(allEntries, member.dateLicensed);
     const inP = entries.filter((e) => inPeriod(e.date, period));
     const sum = (list: SaleEntry[], field: "amount" | "count") => list.reduce((t, e) => t + (e[field] ?? 0), 0);
     const periodSales = {
@@ -1267,6 +1341,8 @@ export interface GroupAwardRow {
   pusaka: number;
   /** RRT: direct recruits who joined within the FY. */
   recruits: number;
+  /** Month (YYYY-MM) they left this group on becoming a DPM (or someone above them did); null = still in it. */
+  groupUntil: string | null;
 }
 
 /**
@@ -1277,7 +1353,13 @@ export interface GroupAwardRow {
  */
 export async function getGroupAwardRows(leader: CurrentUser): Promise<GroupAwardRow[]> {
   const everyone = await getDownline(leader);
-  const people = [leader, ...splitOwnGroup(leader, everyone).own];
+  // Someone promoted out of the group during the FY still appears, with a
+  // note of when they left; anyone who left before the FY does not.
+  const fyStart = KONVENSYEN_PERIOD.start.slice(0, 7);
+  const people = [
+    leader,
+    ...splitOwnGroup(leader, everyone).own.filter((m) => !m.groupWindow?.before || m.groupWindow.before > fyStart),
+  ];
   const entries = (await getSaleEntriesForUids(people.map((p) => p.uid))).filter((e) => isWithinKonvensyenPeriod(e.date));
   // Recruits are counted from everyone below the leader, so a recruit later
   // promoted to DPM still counts as their recruiter's recruit.
@@ -1306,6 +1388,7 @@ export async function getGroupAwardRows(leader: CurrentUser): Promise<GroupAward
         wasitah,
         pusaka,
         recruits: recruitsBy.get(p.uid) ?? 0,
+        groupUntil: p.groupWindow?.before ?? null,
       };
     })
     .sort(

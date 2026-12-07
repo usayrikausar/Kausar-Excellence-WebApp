@@ -4,6 +4,7 @@ import {
   getProspectsForUid,
   getDownline,
   splitOwnGroup,
+  countedInGroup,
   pickViewedDaie,
   getSaleEntriesForUids,
   getCollectionEntriesForUid,
@@ -61,7 +62,7 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
   const pickable = totalsOnly ? members.filter((m) => m.unitId === user.unitId) : members;
   const viewed = pickViewedDaie(user, pickable, daieParam);
   // Group sales: a KDE's whole unit / downline; a DPM's or DM's own group,
-  // which stops at the next DPM (splitOwnGroup).
+  // which stops at the next DPM from that DPM's promotion month (splitOwnGroup).
   const viewedDownline =
     viewed.uid === user.uid
       ? scope.kind === "lineage" ? splitOwnGroup(user, pickable).own : pickable
@@ -87,8 +88,8 @@ export default async function SalesPage({ searchParams }: { searchParams: Promis
     getSaleEntriesForUids([viewed.uid]),
     getCollectionEntriesForUid(viewed.uid),
     getGoal(viewed.uid),
-    groupUids ? getSaleEntriesForUids(groupUids) : Promise.resolve(null),
-    groupUids ? getCollectionEntriesForUids(groupUids) : Promise.resolve(null),
+    groupUids ? getSaleEntriesForUids(groupUids).then((e) => countedInGroup(e, viewed, viewedDownline)) : Promise.resolve(null),
+    groupUids ? getCollectionEntriesForUids(groupUids).then((c) => countedInGroup(c, viewed, viewedDownline)) : Promise.resolve(null),
   ]);
   const pickerOptions = [user, ...pickable]
     .map((m) => ({ uid: m.uid, name: m.name, daieId: m.daieId, rank: m.rank }))

@@ -9,6 +9,7 @@ import {
   getCollectionEntriesForUids,
   getDownline,
   splitOwnGroup,
+  countedInGroup,
   getGoal,
   getContests,
   getContestProgressForUids,
@@ -183,6 +184,9 @@ export default async function ReportCardPage({
   const groupUids = [uid, ...downline.map((m) => m.uid)];
   const [groupSaleEntries, groupCollectionEntries] = downline.length
     ? await Promise.all([getSaleEntriesForUids(groupUids), getCollectionEntriesForUids(groupUids)])
+        // Someone promoted to DPM counts here only until their promotion month,
+        // and a promoted DPM's own group only from theirs (splitOwnGroup).
+        .then(([sales, cols]) => [countedInGroup(sales, target, downline), countedInGroup(cols, target, downline)] as const)
     : [[], []];
   const groupMonth = groupSaleEntries.filter((e) => inPeriod(e.date, period));
   const sumAmount = (list: typeof groupMonth, cat: string, sub?: string) =>
@@ -390,7 +394,7 @@ export default async function ReportCardPage({
 
         {salesSummary.groupTotals && (
           <div className="border-b border-border px-9 py-5 print:break-inside-avoid">
-            <SectionTitle hint={`${periodLabel(period)} · ${salesSummary.groupStatusCounts?.active ?? 0} active in group${dpmGroups.length ? ` · excludes ${dpmGroups.length} DPM group${dpmGroups.length > 1 ? "s" : ""} below` : ""}`}>Personal &amp; group production</SectionTitle>
+            <SectionTitle hint={`${periodLabel(period)} · ${salesSummary.groupStatusCounts?.active ?? 0} active in group${dpmGroups.length ? ` · ${dpmGroups.length} DPM group${dpmGroups.length > 1 ? "s" : ""} below counted separately` : ""}`}>Personal &amp; group production</SectionTitle>
             <table className="w-full border-collapse text-[12.5px]">
               <thead>
                 <tr>
@@ -422,7 +426,7 @@ export default async function ReportCardPage({
                 </tr>
               </tbody>
             </table>
-            <p className="mt-2.5 text-[11px] text-muted-foreground">Group = this daie plus {target.rank === "KDE" ? "everyone under them" : "their group, which stops at any DPM below them (a DPM’s team is counted in that DPM’s own group)"}. Collection is payments received for Perancangan cases.</p>
+            <p className="mt-2.5 text-[11px] text-muted-foreground">Group = this daie plus {target.rank === "KDE" ? "everyone under them" : "their group, which stops at any DPM below them from the month that DPM was promoted (before that, the DPM and their team count here)"}. Collection is payments received for Perancangan cases.</p>
           </div>
         )}
 

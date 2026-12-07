@@ -1,6 +1,7 @@
 import { Fragment } from "react";
 import { cn, formatRM } from "@/lib/utils";
 import { hibahStanding, KONVENSYEN_TARGETS } from "@/lib/konvensyen";
+import { monthLabel, shiftMonth } from "@/lib/period";
 import type { GroupAwardRow } from "@/lib/data";
 
 const T = KONVENSYEN_TARGETS;
@@ -168,6 +169,11 @@ export function GroupKonvensyenPage({
                               ? "Direct recruit"
                               : `Indirect · via ${r.recruiterName ?? "—"}`}
                         </div>
+                        {r.groupUntil && (
+                          <div className="text-[10.5px] font-medium text-ink">
+                            In this group until {monthLabel(shiftMonth(r.groupUntil, -1))}
+                          </div>
+                        )}
                       </td>
                       <td className="px-2 py-1.5">
                         <div className="text-ink">
@@ -263,7 +269,10 @@ export function GroupKonvensyenPage({
         packages). PRT: {formatRM(T.pusakaAmount)} Kes Pusaka. RRT: {T.recruits}{" "}
         direct recruits who joined in the period. Rookies (licensed in the
         period) also show Rookie HRT ({formatRM(T.rookiePerancangan)}{" "}
-        Perancangan) and Rookie WRT ({T.rookieAlWasitahKes} cases).
+        Perancangan) and Rookie WRT ({T.rookieAlWasitahKes} cases). Awards are
+        personal, so the figures are each person&rsquo;s whole period; someone
+        promoted to DPM during the period is listed with the month they left
+        this group.
       </p>
     </div>
   );

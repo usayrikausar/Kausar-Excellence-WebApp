@@ -83,12 +83,30 @@ export interface UserDoc {
    * the Admin page so they can be managed.
    */
   isStaff: boolean;
+  /**
+   * Month (YYYY-MM) the daie became a DPM, when known (agreed 2026-12-07).
+   * Their group production counts in their upline DPM's group until then and
+   * in their own from that month on. Absent for DPMs promoted before the
+   * current FY: their group has always been their own.
+   */
+  dpmSince?: string | null;
   createdAt?: unknown;
+}
+
+/**
+ * The months (YYYY-MM) in which someone's production counts in a leader's
+ * group: from `from` (inclusive) to `before` (exclusive); null = open-ended.
+ */
+export interface GroupWindow {
+  from: string | null;
+  before: string | null;
 }
 
 /** UserDoc plus its Firestore document id (the Firebase Auth uid). */
 export interface CurrentUser extends UserDoc {
   uid: string;
+  /** Set only on the copies splitOwnGroup returns, when the person counts in the group for part of the time. */
+  groupWindow?: GroupWindow;
 }
 
 export type SalesCategory = "perancangan" | "pengurusan" | "kesPusaka";
